@@ -69,8 +69,8 @@ OptR runs in the background with a small menu bar icon and no Dock icon. The fir
 Requires macOS 13 or later and Xcode (or the Xcode command line tools).
 
 ```sh
-git clone https://github.com/amitpatel393/OptR.git
-cd OptR
+git clone https://github.com/amitpatel393/Mac-OptR.git
+cd Mac-OptR
 ./install.sh     # builds, copies to /Applications and starts OptR
 ```
 
