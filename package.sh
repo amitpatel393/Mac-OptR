@@ -1,11 +1,11 @@
 #!/bin/sh
 # Builds OptR and packages it for download: dist/OptR-<version>.dmg, the zip
 # the one-line installer fetches (dist/OptR.zip) and the installer itself.
-# Usage: VERSION=1.1.0 ./package.sh
+# Usage: VERSION=1.1 ./package.sh
 set -e
 cd "$(dirname "$0")"
 
-VERSION="${VERSION:-1.1.0}"
+VERSION="${VERSION:-1.1}"
 export VERSION
 ./build.sh
 

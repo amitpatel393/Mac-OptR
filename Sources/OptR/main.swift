@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.runModal()
         }
         enableLaunchAtLoginOnFirstRun()
+        applyFirstRunDefaults()
         apply()
         if CommandLine.arguments.contains("--show") { toggle() }
         if CommandLine.arguments.contains("--settings") { openSettings() }
@@ -476,10 +477,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try? SMAppService.mainApp.register()
     }
 
+    /// On a Mac's first run: minimize windows into their app's icon (a macOS
+    /// Dock setting, switchable in Settings), and ask for Accessibility, which
+    /// the default Option+D, Dock hover and Dock click options use.
+    private func applyFirstRunDefaults() {
+        let key = "didApplyFirstRunDefaults"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        if !SystemControl.dockMinimizeToApp { SystemControl.dockMinimizeToApp = true }
+        if !SystemControl.hasAccessibility { SystemControl.requestAccessibility() }
+    }
+
     @objc private func toggleLoginItem() {
         SystemControl.launchAtLogin.toggle()
         settings.refresh()
     }
+}
+
+// `OptR --disable-login` stops OptR starting at login (used when uninstalling).
+if CommandLine.arguments.contains("--disable-login") {
+    try? SMAppService.mainApp.unregister()
+    exit(0)
 }
 
 // `OptR --resolve <command>` prints how a command would be executed, then exits.

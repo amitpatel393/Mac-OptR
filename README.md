@@ -32,7 +32,15 @@ It installs OptR in your own Applications folder, starts it and turns on Launch 
 curl -fsSL https://github.com/amitpatel393/Mac-OptR/releases/latest/download/install.sh | sh -s -- --uninstall
 ```
 
+While the repository is private, use this instead (needs the [GitHub command line tool](https://cli.github.com), signed in with `gh auth login`):
+
+```sh
+gh release download -R amitpatel393/Mac-OptR -p install.sh -O - | sh
+```
+
 Some company Macs only allow apps signed by a registered Apple developer. If the installer says OptR was blocked, ask your IT team to allow it.
+
+On its first run OptR also turns on macOS's **Minimize windows into application icon** (switch it off in Settings › Dock) and asks for Accessibility, which Option+D and the Dock options use.
 
 ### Download
 
@@ -100,7 +108,7 @@ Open **⋯ → Settings…** in the Run box, choose **Settings…** from the men
 
 | Section | Options |
 |---|---|
-| Run box | Opens bottom left, centred or where you last left it · empty or with the last command · suggestions off, paths only, or commands and paths · show where a command will go |
+| Run box | Opens centred, bottom left or where you last left it · empty or with the last command · suggestions off, paths only, or commands and paths · show where a command will go |
 | Show desktop | Option+D minimizes windows (like Win+D) or hides apps · take full-screen windows out of full screen first · put them back in full screen afterwards |
 | Dock | Minimize windows into their app's icon · show recent apps · show open windows when you hover over a Dock icon · click the active app's icon to minimize it |
 | Shortcuts | Option+E, Ctrl+Shift+Esc, Option+L |

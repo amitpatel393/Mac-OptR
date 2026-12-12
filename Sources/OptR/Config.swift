@@ -12,7 +12,7 @@ struct Config: Codable {
     // Run box
     var width: Double = 450
     var height: Double = 124
-    var position: DialogPosition = .bottomLeft
+    var position: DialogPosition = .center
     var freeOrigin: [Double]? = nil
     var openWith: OpenWith = .empty
     var suggestions: Suggestions = .all
@@ -22,11 +22,11 @@ struct Config: Codable {
     var showDesktopHotKey: Bool = true
     var desktopMode: DesktopMode = .minimize
     var exitFullScreen: Bool = true
-    var restoreFullScreen: Bool = false
+    var restoreFullScreen: Bool = true
 
     // Dock
-    var dockClickToMinimize: Bool = false
-    var dockHoverWindows: Bool = false
+    var dockClickToMinimize: Bool = true
+    var dockHoverWindows: Bool = true
 
     // Shortcuts
     var finderHotKey: Bool = true
