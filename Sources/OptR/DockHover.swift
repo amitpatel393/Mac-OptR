@@ -15,6 +15,10 @@ final class DockHover {
     private var candidate: NSRunningApplication?
     private var candidateSince = Date()
     private var leftAt: Date?
+    /// The app whose icon was just clicked: no list for it until the pointer
+    /// leaves that icon, as with taskbar previews on Windows.
+    private var clicked: NSRunningApplication?
+    private var clickMonitor: Any?
     private let list = WindowListPanel()
 
     var isRunning: Bool { timer != nil }
@@ -24,14 +28,27 @@ final class DockHover {
         guard timer == nil else { return true }
         guard SystemControl.hasAccessibility else { return false }
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
+        // Clicks in other apps, the Dock included; clicks on the list itself
+        // don't come here.
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.clickedOutside()
+        }
         return true
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
         list.hide()
         candidate = nil
+        clicked = nil
+    }
+
+    private func clickedOutside() {
+        clicked = candidate
+        list.hide()
     }
 
     private func tick() {
@@ -46,6 +63,8 @@ final class DockHover {
         let hit = nearScreenEdge(mouse) ? dockItem(at: mouse) : nil
         if let (app, itemFrame) = hit {
             leftAt = nil
+            if app != clicked { clicked = nil }
+            if app == clicked { return }
             if app != candidate {
                 candidate = app
                 candidateSince = Date()
@@ -56,6 +75,7 @@ final class DockHover {
             }
         } else {
             candidate = nil
+            clicked = nil
             guard list.isVisible else { return }
             if leftAt == nil { leftAt = Date() }
             if let leftAt, Date().timeIntervalSince(leftAt) >= Self.hideDelay {

@@ -129,7 +129,11 @@ final class ShowDesktop {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXWindowsAttribute as CFString, &value) == .success,
               let windows = value as? [AXUIElement] else { return [] }
-        return windows.filter { string($0, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String) }
+        // Recent macOS reports a minimized window's subrole as AXDialog rather
+        // than AXStandardWindow, so keep any window that is minimized as well.
+        return windows.filter {
+            string($0, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String) || bool($0, kAXMinimizedAttribute)
+        }
     }
 
     static func bool(_ element: AXUIElement, _ attribute: String) -> Bool {
