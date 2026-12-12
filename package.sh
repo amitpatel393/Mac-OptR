@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 
-VERSION="${VERSION:-1.1.3}"
+VERSION="${VERSION:-1.1.4}"
 export VERSION
 ./build.sh
 

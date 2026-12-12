@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotKeys: [String: HotKey] = [:]
     private var statusItem: NSStatusItem?
     private var permissionTimer: Timer?
+    /// Keeps macOS from napping OptR while a Dock feature is on (see applyDockClick).
+    private var noNap: NSObjectProtocol?
     private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLoginItem), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -217,6 +219,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func applyDockClick() {
         if !config.dockClickToMinimize { dockClick.stop() }
         if !config.dockHoverWindows { dockHover.stop() }
+
+        // App Nap delays a background app's events and timers by up to
+        // seconds, which makes the Dock features feel broken. OptR runs
+        // nothing while idle, so staying awake costs nothing; it doesn't
+        // stop the Mac or the display from sleeping.
+        let dockFeatures = config.dockClickToMinimize || config.dockHoverWindows
+        if dockFeatures, noNap == nil {
+            noNap = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                          reason: "Responding to the Dock")
+        } else if !dockFeatures, let activity = noNap {
+            ProcessInfo.processInfo.endActivity(activity)
+            noNap = nil
+        }
 
         func startWanted() -> Bool {
             let clickReady = !config.dockClickToMinimize || dockClick.start()
