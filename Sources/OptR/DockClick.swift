@@ -45,7 +45,7 @@ final class DockClick {
     }
 
     private func mouseDown(at point: CGPoint) {
-        guard let app = dockApp(at: point),
+        guard nearScreenEdge(point), let app = dockApp(at: point),
               app == NSWorkspace.shared.frontmostApplication else { return }
 
         let windows = ShowDesktop.windows(of: app)
@@ -60,6 +60,17 @@ final class DockClick {
             }
             if !anyVisible { app.activate() }
         }
+    }
+
+    /// Most clicks are nowhere near the Dock: skip asking it about them.
+    /// The point is in screen coordinates with the origin at the top left.
+    private func nearScreenEdge(_ point: CGPoint) -> Bool {
+        guard let primary = NSScreen.screens.first else { return true }
+        let cocoa = NSPoint(x: point.x, y: primary.frame.maxY - point.y)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(cocoa) }) else { return true }
+        let margin: CGFloat = 150
+        let frame = screen.frame
+        return cocoa.y < frame.minY + margin || cocoa.x < frame.minX + margin || cocoa.x > frame.maxX - margin
     }
 
     /// The running app whose Dock icon is under the point, if any.

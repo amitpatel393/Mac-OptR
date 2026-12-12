@@ -5,84 +5,173 @@ import ApplicationServices
 /// app's windows appears beside it, with the app's icon. Click a line to
 /// bring the window to the front; the × closes it. Needs Accessibility.
 ///
-/// It checks where the pointer is ten times a second, and only asks the
-/// Dock what's under it when the pointer is near a screen edge.
+/// Nothing runs while the pointer is away from the Dock: the Dock itself
+/// reports through Accessibility whenever the icon under the pointer changes.
 final class DockHover {
     private static let showDelay: TimeInterval = 0.5
     private static let hideDelay: TimeInterval = 0.35
 
-    private var timer: Timer?
-    private var candidate: NSRunningApplication?
-    private var candidateSince = Date()
-    private var leftAt: Date?
+    private var observer: AXObserver?
+    private var dockList: AXUIElement?
+    private var dockRelaunch: NSObjectProtocol?
+    private var clickMonitor: Any?
+    private var pendingShow: DispatchWorkItem?
+    private var pendingHide: DispatchWorkItem?
+    /// The app whose icon is under the pointer.
+    private var hovered: NSRunningApplication?
     /// The app whose icon was just clicked: no list for it until the pointer
     /// leaves that icon, as with taskbar previews on Windows.
     private var clicked: NSRunningApplication?
-    private var clickMonitor: Any?
     private let list = WindowListPanel()
-
-    var isRunning: Bool { timer != nil }
 
     @discardableResult
     func start() -> Bool {
-        guard timer == nil else { return true }
-        guard SystemControl.hasAccessibility else { return false }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
+        guard observer == nil else { return true }
+        guard SystemControl.hasAccessibility, attach() else { return false }
+
         // Clicks in other apps, the Dock included; clicks on the list itself
         // don't come here.
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             self?.clickedOutside()
         }
+        // The Dock restarts when some of its settings change; follow the new one.
+        dockRelaunch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                .bundleIdentifier == "com.apple.dock" else { return }
+            self?.reattach(attempt: 1)
+        }
+        list.onPointerExit = { [weak self] in self?.scheduleHide() }
         return true
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        detach()
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        if let dockRelaunch { NSWorkspace.shared.notificationCenter.removeObserver(dockRelaunch) }
         clickMonitor = nil
+        dockRelaunch = nil
+        cancelPending()
         list.hide()
-        candidate = nil
+        hovered = nil
         clicked = nil
     }
 
+    // MARK: - Watching the Dock
+
+    private func attach() -> Bool {
+        guard let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+        else { return false }
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(AXUIElementCreateApplication(dock.processIdentifier),
+                                      kAXChildrenAttribute as CFString, &value)
+        guard let dockList = (value as? [AXUIElement])?.first(where: {
+            ShowDesktop.string($0, kAXRoleAttribute) == (kAXListRole as String)
+        }) else { return false }
+
+        var created: AXObserver?
+        guard AXObserverCreate(dock.processIdentifier, { _, element, _, refcon in
+            guard let refcon else { return }
+            Unmanaged<DockHover>.fromOpaque(refcon).takeUnretainedValue().dockSelectionChanged(element)
+        }, &created) == .success, let created else { return false }
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        guard AXObserverAddNotification(created, dockList, kAXSelectedChildrenChangedNotification as CFString,
+                                        refcon) == .success else { return false }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .commonModes)
+        observer = created
+        self.dockList = dockList
+        return true
+    }
+
+    private func detach() {
+        if let observer {
+            if let dockList {
+                AXObserverRemoveNotification(observer, dockList, kAXSelectedChildrenChangedNotification as CFString)
+            }
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+        observer = nil
+        dockList = nil
+    }
+
+    /// A new Dock takes a moment to set up its icons.
+    private func reattach(attempt: Int) {
+        detach()
+        list.hide()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(attempt) * 0.5) { [weak self] in
+            guard let self, self.clickMonitor != nil, self.observer == nil else { return }
+            if !self.attach(), attempt < 6 { self.reattach(attempt: attempt + 1) }
+        }
+    }
+
+    // MARK: - Showing and hiding
+
+    /// The Dock also reports when the pointer leaves, still naming the last
+    /// icon, so the pointer has to be over the icon it names.
+    private func dockSelectionChanged(_ dockList: AXUIElement) {
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(dockList, kAXSelectedChildrenAttribute as CFString, &value)
+        let item = (value as? [AXUIElement])?.first.flatMap(Self.app(of:))
+        if let item, item.frame.insetBy(dx: -2, dy: -2).contains(NSEvent.mouseLocation) {
+            pointerOnIcon(item.app, frame: item.frame)
+        } else {
+            hovered = nil
+            clicked = nil
+            pendingShow?.cancel()
+            pendingShow = nil
+            scheduleHide()
+        }
+    }
+
+    private func pointerOnIcon(_ app: NSRunningApplication, frame: NSRect) {
+        pendingHide?.cancel()
+        pendingHide = nil
+        if app != clicked { clicked = nil }
+        guard app != clicked, app != hovered || (!list.isVisible && pendingShow == nil) else { return }
+        hovered = app
+        pendingShow?.cancel()
+        pendingShow = nil
+        // Moving along the Dock while a list is open switches straight away.
+        if list.isVisible {
+            showList(for: app, at: frame)
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.hovered == app else { return }
+            self.pendingShow = nil
+            self.showList(for: app, at: frame)
+        }
+        pendingShow = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.showDelay, execute: work)
+    }
+
+    private func scheduleHide() {
+        guard list.isVisible else { return }
+        pendingHide?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingHide = nil
+            let mouse = NSEvent.mouseLocation
+            // Still on the list, or back on an icon (the Dock reports that).
+            if self.list.frame.insetBy(dx: -6, dy: -6).contains(mouse) || self.hovered != nil { return }
+            self.list.hide()
+        }
+        pendingHide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hideDelay, execute: work)
+    }
+
     private func clickedOutside() {
-        clicked = candidate
+        clicked = hovered
+        cancelPending()
         list.hide()
     }
 
-    private func tick() {
-        let mouse = NSEvent.mouseLocation
-
-        // Over the list: keep it.
-        if list.isVisible, list.frame.insetBy(dx: -6, dy: -6).contains(mouse) {
-            leftAt = nil
-            return
-        }
-
-        let hit = nearScreenEdge(mouse) ? dockItem(at: mouse) : nil
-        if let (app, itemFrame) = hit {
-            leftAt = nil
-            if app != clicked { clicked = nil }
-            if app == clicked { return }
-            if app != candidate {
-                candidate = app
-                candidateSince = Date()
-                // Moving along the Dock while a list is open switches straight away.
-                if list.isVisible { showList(for: app, at: itemFrame) }
-            } else if !list.isVisible, Date().timeIntervalSince(candidateSince) >= Self.showDelay {
-                showList(for: app, at: itemFrame)
-            }
-        } else {
-            candidate = nil
-            clicked = nil
-            guard list.isVisible else { return }
-            if leftAt == nil { leftAt = Date() }
-            if let leftAt, Date().timeIntervalSince(leftAt) >= Self.hideDelay {
-                list.hide()
-                self.leftAt = nil
-            }
-        }
+    private func cancelPending() {
+        pendingShow?.cancel()
+        pendingHide?.cancel()
+        pendingShow = nil
+        pendingHide = nil
     }
 
     private func showList(for app: NSRunningApplication, at itemFrame: NSRect) {
@@ -91,28 +180,13 @@ final class DockHover {
         list.show(app: app, entries: windows, beside: itemFrame)
     }
 
-    private func nearScreenEdge(_ point: NSPoint) -> Bool {
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return false }
-        let frame = screen.frame
-        let margin: CGFloat = 150
-        return point.y < frame.minY + margin || point.x < frame.minX + margin || point.x > frame.maxX - margin
-    }
-
-    /// The running app whose Dock icon is under the point, and the icon's frame
-    /// (in Cocoa screen coordinates).
-    private func dockItem(at point: NSPoint) -> (NSRunningApplication, NSRect)? {
-        guard let primary = NSScreen.screens.first else { return nil }
-        let flippedY = primary.frame.maxY - point.y
-        var element: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(flippedY),
-                                               &element) == .success, let element else { return nil }
-        var pid: pid_t = 0
-        AXUIElementGetPid(element, &pid)
-        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock",
-              ShowDesktop.string(element, kAXSubroleAttribute) == "AXApplicationDockItem" else { return nil }
-
+    /// The running app a Dock item stands for, and the item's frame in Cocoa
+    /// screen coordinates.
+    private static func app(of item: AXUIElement) -> (app: NSRunningApplication, frame: NSRect)? {
+        guard ShowDesktop.string(item, kAXSubroleAttribute) == "AXApplicationDockItem",
+              let primary = NSScreen.screens.first else { return nil }
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXURLAttribute as CFString, &value) == .success,
+        guard AXUIElementCopyAttributeValue(item, kAXURLAttribute as CFString, &value) == .success,
               let url = value as? URL,
               let app = NSWorkspace.shared.runningApplications.first(where: {
                   $0.bundleURL?.standardizedFileURL == url.standardizedFileURL
@@ -122,11 +196,11 @@ final class DockHover {
         var size = CGSize.zero
         var positionValue: CFTypeRef?
         var sizeValue: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
-           AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeValue) == .success {
-            AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin)
-            AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
-        }
+        guard AXUIElementCopyAttributeValue(item, kAXPositionAttribute as CFString, &positionValue) == .success,
+              AXUIElementCopyAttributeValue(item, kAXSizeAttribute as CFString, &sizeValue) == .success
+        else { return nil }
+        AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin)
+        AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
         let frame = NSRect(x: origin.x, y: primary.frame.maxY - origin.y - size.height,
                            width: size.width, height: size.height)
         return (app, frame)
@@ -171,11 +245,14 @@ final class WindowListPanel {
         let view = WindowListView()
         view.onFocus = { [weak self] index in self?.focus(index) }
         view.onClose = { [weak self] index in self?.close(index) }
+        view.onExit = { [weak self] in self?.onPointerExit?() }
         return view
     }()
 
     private var app: NSRunningApplication?
     private var itemFrame = NSRect.zero
+    /// Called when the pointer leaves the list.
+    var onPointerExit: (() -> Void)?
 
     var isVisible: Bool { panel.isVisible }
     var frame: NSRect { panel.frame }
@@ -257,6 +334,7 @@ private final class WindowListView: NSView {
     var highlighted: Int?
     var onFocus: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
+    var onExit: (() -> Void)?
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -295,6 +373,7 @@ private final class WindowListView: NSView {
     override func mouseExited(with event: NSEvent) {
         highlighted = nil
         needsDisplay = true
+        onExit?()
     }
 
     override func mouseDown(with event: NSEvent) {

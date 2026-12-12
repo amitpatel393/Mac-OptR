@@ -22,7 +22,7 @@
 
 OptR is a small Run box, not a search launcher. If you have used <kbd>Win</kbd>+<kbd>R</kbd>, you already know how it works: `calc`, `notepad`, `excel`, `control`, `\\server\share` and `cmd` all do what you expect. OptR also brings other Windows habits to the Mac: show the desktop, a taskbar-style Dock, a Task Manager shortcut and screen lock.
 
-It runs quietly in the menu bar, needs no admin password to install, and makes no network connections of its own.
+It runs quietly in the menu bar, uses about 20 MB of memory and no CPU while idle, needs no admin password to install, and makes no network connections of its own.
 
 ---
 
