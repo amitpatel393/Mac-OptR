@@ -162,6 +162,7 @@ final class WindowListPanel {
 
     #if DEBUG
     var debugView: NSView { view }
+    func debugHighlight(_ index: Int) { view.highlighted = index; view.needsDisplay = true }
     #endif
 
     func show(app: NSRunningApplication, entries: [Entry], beside item: NSRect) {

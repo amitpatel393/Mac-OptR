@@ -7,11 +7,6 @@
 # To remove OptR and its settings:
 #
 #   curl -fsSL https://github.com/amitpatel393/Mac-OptR/releases/latest/download/install.sh | sh -s -- --uninstall
-#
-# While the repository is private, the same works through the GitHub command
-# line tool, signed in to an account that can see it:
-#
-#   gh release download -R amitpatel393/Mac-OptR -p install.sh -O - | sh
 set -e
 
 REPO="amitpatel393/Mac-OptR"
@@ -37,13 +32,9 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 echo "Downloading OptR…"
-if ! curl -fsSL "https://github.com/$REPO/releases/latest/download/OptR.zip" -o "$TMP/OptR.zip" 2>/dev/null; then
-    if command -v gh >/dev/null 2>&1 && gh release download -R "$REPO" -p OptR.zip -D "$TMP" --clobber >/dev/null 2>&1; then
-        :
-    else
-        echo "Download failed. Check your internet connection, or whether your network blocks GitHub." >&2
-        exit 1
-    fi
+if ! curl -fsSL "https://github.com/$REPO/releases/latest/download/OptR.zip" -o "$TMP/OptR.zip"; then
+    echo "Download failed. Check your internet connection, or whether your network blocks GitHub." >&2
+    exit 1
 fi
 ditto -x -k "$TMP/OptR.zip" "$TMP"
 

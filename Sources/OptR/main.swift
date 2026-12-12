@@ -51,8 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.activate(ignoringOtherApps: true)
             alert.runModal()
         }
-        enableLaunchAtLoginOnFirstRun()
-        applyFirstRunDefaults()
+        if !CommandLine.arguments.contains("--snapshot") {
+            enableLaunchAtLoginOnFirstRun()
+            applyFirstRunDefaults()
+        }
         apply()
         if CommandLine.arguments.contains("--show") { toggle() }
         if CommandLine.arguments.contains("--settings") { openSettings() }
@@ -64,46 +66,100 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     #if DEBUG
-    /// Renders the Settings window and the Run box (typing "~/Doc", then "ex")
-    /// to PNG files, without needing screen-recording permission.
+    /// Renders README screenshots of the real windows to PNG files, without
+    /// needing screen-recording permission: the Run box with its drop list,
+    /// the Settings window and the Dock window list.
     private func snapshot(to folder: URL) {
-        func save(_ view: NSView, _ name: String) {
-            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        func capture(_ view: NSView) -> NSBitmapImageRep? {
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
             view.cacheDisplay(in: view.bounds, to: rep)
+            return rep
+        }
+        /// Draws pieces (image, frame in screen points, corner radius) on a
+        /// transparent canvas with soft shadows, and saves it.
+        func compose(_ pieces: [(NSBitmapImageRep, NSRect, CGFloat)], _ name: String) {
+            let union = pieces.map(\.1).reduce(NSRect.null) { $0.union($1) }
+            let pad: CGFloat = 36
+            let size = NSSize(width: union.width + 2 * pad, height: union.height + 2 * pad)
+            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2),
+                                             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4,
+                                             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                             bytesPerRow: 0, bitsPerPixel: 0) else { return }
+            rep.size = size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            for (image, frame, radius) in pieces {
+                let rect = NSRect(x: frame.minX - union.minX + pad, y: frame.minY - union.minY + pad,
+                                  width: frame.width, height: frame.height)
+                let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+                NSGraphicsContext.saveGraphicsState()
+                let shadow = NSShadow()
+                shadow.shadowBlurRadius = 22
+                shadow.shadowOffset = NSSize(width: 0, height: -8)
+                shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+                shadow.set()
+                NSColor(srgbRed: 0.925, green: 0.925, blue: 0.925, alpha: 1).setFill()
+                path.fill()
+                NSGraphicsContext.restoreGraphicsState()
+                NSGraphicsContext.saveGraphicsState()
+                path.addClip()
+                image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                NSGraphicsContext.restoreGraphicsState()
+                NSColor.black.withAlphaComponent(0.14).setStroke()
+                path.lineWidth = 1
+                path.stroke()
+            }
+            NSGraphicsContext.restoreGraphicsState()
             try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name))
         }
-        settings.show()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
-            if let scroll = NSApp.windows.first(where: { $0.title == "OptR Settings" })?.contentView as? NSScrollView,
-               let document = scroll.documentView {
-                save(document, "settings.png")
+        func shootRun(_ name: String) {
+            let pieces = controller.debugWindows.enumerated().compactMap { index, window -> (NSBitmapImageRep, NSRect, CGFloat)? in
+                guard let view = window.contentView, let image = capture(view) else { return nil }
+                return (image, window.frame, index == 0 ? 12 : 6)
             }
-            NSApp.windows.first(where: { $0.title == "OptR Settings" })?.close()
-            for (index, text) in ["~/Doc", "ex", ":d"].enumerated() {
-                DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 0.6) { [self] in
-                    controller.show(config: config)
-                    controller.debugType(text)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
-                        for (n, window) in controller.debugWindows.enumerated() {
-                            if let view = window.contentView { save(view, "run-\(index)-\(n).png") }
-                        }
-                        controller.hide()
-                        if index == 2 {
-                            // The Dock hover list, for the app with the most windows.
-                            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
-                            if let app = apps.max(by: { WindowListPanel.Entry.windows(of: $0).count < WindowListPanel.Entry.windows(of: $1).count }) {
-                                let list = WindowListPanel()
-                                list.show(app: app, entries: WindowListPanel.Entry.windows(of: app),
-                                          beside: NSRect(x: 600, y: 10, width: 60, height: 60))
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                    save(list.debugView, "dock-hover.png")
-                                    NSApp.terminate(nil)
-                                }
-                            } else { NSApp.terminate(nil) }
-                        }
-                    }
+            compose(pieces, name)
+        }
+
+        var steps: [() -> Void] = []
+        steps.append { [self] in settings.show() }
+        steps.append {
+            if let window = NSApp.windows.first(where: { $0.title == "OptR Settings" }),
+               let scroll = window.contentView as? NSScrollView, let document = scroll.documentView,
+               let image = capture(document) {
+                compose([(image, NSRect(origin: .zero, size: document.bounds.size), 12)], "settings.png")
+                window.close()
+            }
+        }
+        for (text, name) in [("", "run.png"), ("ex", "autofill-commands.png"),
+                             ("~/Do", "autofill-paths.png"), (":d", "autofill-colon.png")] {
+            steps.append { [self] in
+                controller.show(config: config)
+                if !text.isEmpty { controller.debugType(text) }
+            }
+            steps.append { [self] in
+                shootRun(name)
+                controller.hide()
+            }
+        }
+        steps.append {
+            guard let finder = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.apple.finder" })
+            else { return }
+            let element = AXUIElementCreateApplication(finder.processIdentifier)
+            let entries = [("Documents", false), ("Downloads", false), ("Projects", false), ("Desktop", true)].map {
+                WindowListPanel.Entry(window: element, title: $0.0, minimized: $0.1)
+            }
+            let list = WindowListPanel()
+            list.show(app: finder, entries: entries, beside: NSRect(x: 600, y: 10, width: 60, height: 60))
+            list.debugHighlight(0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                if let image = capture(list.debugView) {
+                    compose([(image, list.frame, 12)], "dock-hover.png")
                 }
+                NSApp.terminate(nil)
             }
+        }
+        for (index, step) in steps.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 + Double(index) * 0.5, execute: step)
         }
     }
     #endif
