@@ -26,6 +26,7 @@ struct Config: Codable {
 
     // Dock
     var dockClickToMinimize: Bool = false
+    var dockHoverWindows: Bool = false
 
     // Shortcuts
     var finderHotKey: Bool = true
@@ -92,7 +93,7 @@ struct Config: Codable {
     private enum Key: String, CodingKey {
         case width, height, position, freeOrigin, openWith, suggestions, showDestination
         case showDesktopHotKey, desktopMode, exitFullScreen, restoreFullScreen
-        case dockClickToMinimize, finderHotKey, activityMonitorHotKey, lockHotKey
+        case dockClickToMinimize, dockHoverWindows, finderHotKey, activityMonitorHotKey, lockHotKey
         case paintApp, controlOpens, showMenuBarIcon, terminalApp, historyLimit, aliases
         case clearOnOpen   // version 1.0, replaced by openWith
     }
@@ -120,6 +121,7 @@ struct Config: Codable {
         getEnum(.desktopMode, &desktopMode)
         get(.exitFullScreen, &exitFullScreen); get(.restoreFullScreen, &restoreFullScreen)
         get(.dockClickToMinimize, &dockClickToMinimize)
+        get(.dockHoverWindows, &dockHoverWindows)
         get(.finderHotKey, &finderHotKey); get(.activityMonitorHotKey, &activityMonitorHotKey); get(.lockHotKey, &lockHotKey)
         get(.paintApp, &paintApp)
         getEnum(.controlOpens, &controlOpens)
@@ -140,6 +142,7 @@ struct Config: Codable {
         try c.encode(exitFullScreen, forKey: .exitFullScreen)
         try c.encode(restoreFullScreen, forKey: .restoreFullScreen)
         try c.encode(dockClickToMinimize, forKey: .dockClickToMinimize)
+        try c.encode(dockHoverWindows, forKey: .dockHoverWindows)
         try c.encode(finderHotKey, forKey: .finderHotKey)
         try c.encode(activityMonitorHotKey, forKey: .activityMonitorHotKey)
         try c.encode(lockHotKey, forKey: .lockHotKey)

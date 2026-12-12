@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var settings = SettingsWindowController()
     private let showDesktop = ShowDesktop()
     private let dockClick = DockClick()
+    private let dockHover = DockHover()
     private var runKey: HotKey?
     private var hotKeys: [String: HotKey] = [:]
     private var statusItem: NSStatusItem?
@@ -86,7 +87,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             if let view = window.contentView { save(view, "run-\(index)-\(n).png") }
                         }
                         controller.hide()
-                        if index == 2 { NSApp.terminate(nil) }
+                        if index == 2 {
+                            // The Dock hover list, for the app with the most windows.
+                            let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+                            if let app = apps.max(by: { WindowListPanel.Entry.windows(of: $0).count < WindowListPanel.Entry.windows(of: $1).count }) {
+                                let list = WindowListPanel()
+                                list.show(app: app, entries: WindowListPanel.Entry.windows(of: app),
+                                          beside: NSRect(x: 600, y: 10, width: 60, height: 60))
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                    save(list.debugView, "dock-hover.png")
+                                    NSApp.terminate(nil)
+                                }
+                            } else { NSApp.terminate(nil) }
+                        }
                     }
                 }
             }
@@ -142,23 +155,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyDockClick()
     }
 
-    /// Dock clicks need Accessibility; until it's allowed, check now and then.
+    /// The Dock options need Accessibility; until it's allowed, check now and then.
     private func applyDockClick() {
-        if config.dockClickToMinimize {
-            if !dockClick.start(), permissionTimer == nil {
-                permissionTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-                    guard let self else { return }
-                    if !self.config.dockClickToMinimize || self.dockClick.start() {
-                        self.permissionTimer?.invalidate()
-                        self.permissionTimer = nil
-                        self.settings.refresh()
-                    }
-                }
-            }
-        } else {
-            dockClick.stop()
+        if !config.dockClickToMinimize { dockClick.stop() }
+        if !config.dockHoverWindows { dockHover.stop() }
+
+        func startWanted() -> Bool {
+            let clickReady = !config.dockClickToMinimize || dockClick.start()
+            let hoverReady = !config.dockHoverWindows || dockHover.start()
+            return clickReady && hoverReady
+        }
+        if startWanted() {
             permissionTimer?.invalidate()
             permissionTimer = nil
+        } else if permissionTimer == nil {
+            permissionTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                guard let self, startWanted() else { return }
+                self.permissionTimer?.invalidate()
+                self.permissionTimer = nil
+                self.settings.refresh()
+            }
         }
     }
 
@@ -359,6 +375,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return .error("Allow OptR under Accessibility first. Opening System Settings…")
                 }
                 return .info(on ? "Click the active app's Dock icon to minimize it" : "Dock clicks work as normal")
+            case "hover":
+                update { $0.dockHoverWindows = on }
+                if on && !SystemControl.hasAccessibility {
+                    SystemControl.requestAccessibility()
+                    return .error("Allow OptR under Accessibility first. Opening System Settings…")
+                }
+                return .info(on ? "Hover over a Dock icon to see its windows" : "No window list on Dock hover")
             default:
                 return usage
             }

@@ -104,6 +104,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                          get: { SystemControl.dockMinimizeToApp }, set: { SystemControl.dockMinimizeToApp = $0 }),
             systemToggle("Show recent apps in the Dock", nil,
                          get: { SystemControl.dockShowRecents }, set: { SystemControl.dockShowRecents = $0 }),
+            toggle("Show open windows when I hover over a Dock icon",
+                   "A list with the app's icon; click a line to bring that window front. Needs Accessibility.",
+                   get: { $0.dockHoverWindows },
+                   set: {
+                       $0.dockHoverWindows = $1
+                       if $1 { SystemControl.requestAccessibility() }
+                   }),
             toggle("Click the active app's icon to minimize it",
                    "Click again to bring its windows back, like the Windows taskbar. Needs Accessibility.",
                    get: { $0.dockClickToMinimize },
@@ -347,7 +354,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
                 small?.stringValue = "Allowed."
                 small?.textColor = .systemGreen
             } else {
-                small?.stringValue = "Not allowed. Needed only for Minimize and Dock click."
+                small?.stringValue = "Not allowed. Needed only for Minimize and the Dock options."
                 small?.textColor = .systemRed
             }
         }

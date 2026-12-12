@@ -102,7 +102,7 @@ Open **⋯ → Settings…** in the Run box, choose **Settings…** from the men
 |---|---|
 | Run box | Opens bottom left, centred or where you last left it · empty or with the last command · suggestions off, paths only, or commands and paths · show where a command will go |
 | Show desktop | Option+D minimizes windows (like Win+D) or hides apps · take full-screen windows out of full screen first · put them back in full screen afterwards |
-| Dock | Minimize windows into their app's icon · show recent apps · click the active app's icon to minimize it |
+| Dock | Minimize windows into their app's icon · show recent apps · show open windows when you hover over a Dock icon · click the active app's icon to minimize it |
 | Shortcuts | Option+E, Ctrl+Shift+Esc, Option+L |
 | Screenshots | ⌘⇧3 and ⌘⇧4 save to the clipboard or the Desktop |
 | Windows names | What `mspaint` opens · whether `control` opens System Settings or OptR Settings · edit aliases |
@@ -121,6 +121,7 @@ Type these in the Run box. With suggestions on, typing `:` lists them.
 | `:shots clipboard` / `:shots file` | Where ⌘⇧3 and ⌘⇧4 screenshots go |
 | `:dock merge on` / `off` | Minimize windows into their app's icon |
 | `:dock recents on` / `off` | Show or hide recent apps in the Dock |
+| `:dock hover on` / `off` | Hover over a Dock icon to list its windows |
 | `:dock click on` / `off` | Click the active app's Dock icon to minimize it |
 | `:d minimize` / `:d hide` | How Option+D clears the screen |
 | `:pos left` / `center` / `free` | Where Run opens |
@@ -135,9 +136,10 @@ Everything is stored in `~/Library/Application Support/OptR/config.json`.
 
 ## Permissions
 
-Most of OptR needs no permission. Two options need **Accessibility**, which macOS asks for the first time you use them:
+Most of OptR needs no permission. Three options need **Accessibility**, which macOS asks for the first time you use them:
 
 - Option+D set to **Minimize windows**. Until it's allowed, Option+D hides apps instead.
+- **Show open windows when you hover over a Dock icon.** Rest the pointer on an icon for half a second to list its windows; click one to bring it to the front, or its × to close it.
 - **Click the active app's Dock icon to minimize it.**
 
 OptR isn't signed with an Apple Developer ID, so macOS asks for Accessibility again after each update.

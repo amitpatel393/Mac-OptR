@@ -19,6 +19,8 @@ let colonCommands: [Suggestion] = [
     Suggestion(text: ":dock recents off", note: "Hide recent apps"),
     Suggestion(text: ":dock click on", note: "Click icon to minimize"),
     Suggestion(text: ":dock click off", note: "Dock clicks as normal"),
+    Suggestion(text: ":dock hover on", note: "Show windows on hover"),
+    Suggestion(text: ":dock hover off", note: "No list on hover"),
     Suggestion(text: ":d minimize", note: "Option+D minimizes windows"),
     Suggestion(text: ":d hide", note: "Option+D hides apps"),
     Suggestion(text: ":pos left", note: "Run opens bottom left"),
