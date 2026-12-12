@@ -1,11 +1,30 @@
 import Foundation
 
+enum PowerAction: String {
+    case shutDown, restart, logOut, lock, sleep
+
+    var question: String {
+        switch self {
+        case .shutDown: return "Shut down the Mac? Press Enter again to confirm."
+        case .restart: return "Restart the Mac? Press Enter again to confirm."
+        case .logOut: return "Log out? Press Enter again to confirm."
+        case .lock: return "Lock the screen? Press Enter again to confirm."
+        case .sleep: return "Put the Mac to sleep? Press Enter again to confirm."
+        }
+    }
+}
+
 /// What a typed command turns into.
 enum Resolution {
-    case app(URL)            // launch an application
-    case open(URL)           // open a file, folder or URL with its default handler
-    case terminal(String)    // run in a terminal window (output / interaction)
-    case builtin(String)     // :quit, :config
+    case app(URL)                    // launch an application
+    case open(URL)                   // open a file, folder or URL with its default handler
+    case terminal(String)            // run in a terminal window (output / interaction)
+    case colon(String)               // a : command, handled by Commands
+    case paint                       // mspaint
+    case systemSettings(URL?)        // control, control printers, …
+    case optrSettings                // control, when set to open OptR's own settings
+    case power(PowerAction)          // shutdown /s, lock, …
+    case group([String])             // an alias naming several targets
     case notFound
 }
 
@@ -26,6 +45,32 @@ final class Resolver {
         pathDirs = (env + ":/opt/homebrew/bin:/usr/local/bin").split(separator: ":").map(String.init)
     }
 
+    /// Pages of System Settings reachable as `control <name>`, as on Windows.
+    static let controlPages: [String: String] = [
+        "printers": "com.apple.Print-Scan-Settings.extension",
+        "mouse": "com.apple.Mouse-Settings.extension",
+        "keyboard": "com.apple.Keyboard-Settings.extension",
+        "desktop": "com.apple.Wallpaper-Settings.extension",
+        "display": "com.apple.Displays-Settings.extension",
+        "sound": "com.apple.Sound-Settings.extension",
+        "network": "com.apple.Network-Settings.extension",
+        "bluetooth": "com.apple.BluetoothSettings",
+        "datetime": "com.apple.Date-Time-Settings.extension",
+        "timedate": "com.apple.Date-Time-Settings.extension",
+        "userpasswords": "com.apple.Users-Groups-Settings.extension",
+        "users": "com.apple.Users-Groups-Settings.extension",
+        "power": "com.apple.Battery-Settings.extension",
+        "accessibility": "com.apple.Accessibility-Settings.extension",
+        "updates": "com.apple.Software-Update-Settings.extension",
+    ]
+
+    static let powerCommands: [String: PowerAction] = [
+        "shutdown /s": .shutDown, "shutdown -s": .shutDown,
+        "shutdown /r": .restart, "shutdown -r": .restart,
+        "shutdown /l": .logOut, "shutdown -l": .logOut, "logoff": .logOut,
+        "lock": .lock, "sleep": .sleep,
+    ]
+
     func resolve(_ raw: String) -> Resolution {
         var input = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return .notFound }
@@ -35,13 +80,45 @@ final class Resolver {
             let command = input.dropFirst().trimmingCharacters(in: .whitespaces)
             return command.isEmpty ? .notFound : .terminal(command)
         }
-        if input == ":quit" || input == ":config" { return .builtin(input) }
+        if input.hasPrefix(":") { return .colon(input) }
 
-        // Aliases replace the first word (calc -> Calculator).
+        let lower = input.lowercased().split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        if let action = Resolver.powerCommands[lower] { return .power(action) }
+
+        // Network share: \\server\share\folder -> smb://server/share/folder
+        if input.hasPrefix("\\\\") {
+            let path = input.dropFirst(2).replacingOccurrences(of: "\\", with: "/")
+            guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                  let url = URL(string: "smb://" + encoded), !path.isEmpty else { return .notFound }
+            return .open(url)
+        }
+
         var (head, rest) = Resolver.split(input)
-        if let target = config.aliases.first(where: { $0.key.lowercased() == head.lowercased() })?.value {
+        let alias = config.aliases.first(where: { $0.key.lowercased() == head.lowercased() })?.value
+
+        // mspaint and control keep their Windows meaning unless the alias was changed.
+        if head.lowercased() == "mspaint", rest.isEmpty, alias == nil || alias == "Preview" {
+            return .paint
+        }
+        if ["control", "settings"].contains(head.lowercased()), alias == nil || alias == "System Settings" {
+            if rest.isEmpty {
+                return config.controlOpens == .optrSettings ? .optrSettings : .systemSettings(nil)
+            }
+            if let page = Resolver.controlPages[rest.lowercased()] {
+                return .systemSettings(URL(string: "x-apple.systempreferences:" + page))
+            }
+        }
+
+        // Aliases replace the first word (calc -> Calculator). An alias whose
+        // target lists several things separated by ";" opens them all.
+        if let target = alias {
+            if !target.hasPrefix(">"), target.contains(";"), rest.isEmpty {
+                let parts = target.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                return .group(parts)
+            }
             input = rest.isEmpty ? target : target + " " + rest
             (head, rest) = Resolver.split(input)
+            if input.hasPrefix(">") || input.hasPrefix(":") { return resolve(input) }
         }
 
         // Explicit URLs.
@@ -85,6 +162,42 @@ final class Resolver {
         return .notFound
     }
 
+    /// One line for the hint: where a command will go, without running it.
+    func describe(_ resolution: Resolution) -> String? {
+        switch resolution {
+        case .app(let url): return "Opens " + url.deletingPathExtension().lastPathComponent
+        case .open(let url):
+            if url.isFileURL {
+                var isDir: ObjCBool = false
+                fm.fileExists(atPath: url.path, isDirectory: &isDir)
+                return (isDir.boolValue ? "Opens folder " : "Opens ") + (url.path == home.path ? "Home" : url.lastPathComponent)
+            }
+            if url.scheme == "smb" { return "Connects to " + (url.host ?? "the share") }
+            if url.scheme == "x-apple.systempreferences" { return "Opens System Settings" }
+            return "Opens " + (url.host ?? url.absoluteString)
+        case .terminal: return "Runs in Terminal"
+        case .colon: return nil
+        case .paint: return "Opens " + config.paintApp
+        case .systemSettings: return "Opens System Settings"
+        case .optrSettings: return "Opens OptR Settings"
+        case .power(let action):
+            switch action {
+            case .shutDown: return "Shuts down the Mac"
+            case .restart: return "Restarts the Mac"
+            case .logOut: return "Logs out"
+            case .lock: return "Locks the screen"
+            case .sleep: return "Puts the Mac to sleep"
+            }
+        case .group(let parts): return "Opens " + Resolver.listed(parts)
+        case .notFound: return nil
+        }
+    }
+
+    static func listed(_ parts: [String]) -> String {
+        guard parts.count > 1 else { return parts.first ?? "" }
+        return parts.dropLast().joined(separator: ", ") + " and " + parts.last!
+    }
+
     // MARK: - Lookup
 
     func findApp(_ name: String) -> URL? {
@@ -92,12 +205,7 @@ final class Resolver {
         if wanted.hasSuffix(".app") { wanted.removeLast(4) }
         guard !wanted.isEmpty, !wanted.contains("/") else { return nil }
 
-        let roots = [
-            "/Applications",
-            "/System/Applications",
-            "/System/Applications/Utilities",
-            "/Applications/Utilities",
-            home.appendingPathComponent("Applications").path,
+        let roots = appRoots + [
             "/System/Library/CoreServices",
             "/System/Library/CoreServices/Applications",
         ]
@@ -112,7 +220,40 @@ final class Resolver {
         return nil
     }
 
-    private func findExecutable(_ name: String) -> String? {
+    /// Folders holding the apps people open by name.
+    var appRoots: [String] {
+        ["/Applications", "/System/Applications", "/System/Applications/Utilities",
+         "/Applications/Utilities", home.appendingPathComponent("Applications").path]
+    }
+
+    /// Names of installed apps, for autofill.
+    func appNames() -> [String] {
+        var names = Set<String>()
+        for root in appRoots {
+            for entry in (try? fm.contentsOfDirectory(atPath: root)) ?? [] where entry.hasSuffix(".app") {
+                names.insert(String(entry.dropLast(4)))
+            }
+        }
+        return names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    private var executableCache: (dirs: [String], names: [String])?
+
+    /// Names of command-line programs on PATH, for autofill.
+    func executableNames() -> [String] {
+        if let cache = executableCache, cache.dirs == pathDirs { return cache.names }
+        var names = Set<String>()
+        for dir in pathDirs {
+            for entry in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !entry.hasPrefix(".") {
+                names.insert(entry)
+            }
+        }
+        let sorted = names.sorted()
+        executableCache = (pathDirs, sorted)
+        return sorted
+    }
+
+    func findExecutable(_ name: String) -> String? {
         for dir in pathDirs {
             let candidate = (dir as NSString).appendingPathComponent(name)
             var isDir: ObjCBool = false
@@ -126,7 +267,7 @@ final class Resolver {
 
     /// Expands ~ and resolves relative paths against the home folder
     /// (as Win+R resolves against the user profile).
-    private func existing(_ path: String) -> URL? {
+    func existing(_ path: String) -> URL? {
         let expanded = (path as NSString).expandingTildeInPath
         let url = expanded.hasPrefix("/")
             ? URL(fileURLWithPath: expanded)

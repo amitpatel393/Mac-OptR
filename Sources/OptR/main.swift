@@ -6,25 +6,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var config = Config.load()
     private let history = History()
     private lazy var resolver = Resolver(config: config)
+    private lazy var suggestions = SuggestionProvider(resolver: resolver, history: history)
     private lazy var controller = RunPanelController(history: history)
     private lazy var aliasEditor = AliasEditorController()
+    private lazy var settings = SettingsWindowController()
     private let showDesktop = ShowDesktop()
-    private var hotKey: HotKey?
-    private var showDesktopKey: HotKey?
+    private let dockClick = DockClick()
+    private var runKey: HotKey?
+    private var hotKeys: [String: HotKey] = [:]
     private var statusItem: NSStatusItem?
+    private var permissionTimer: Timer?
     private let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLoginItem), keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        controller.onSubmit = { [weak self] in self?.execute($0) }
+        controller.onSubmit = { [weak self] in self?.execute($0, mode: $1, confirmed: $2) ?? .done }
+        controller.onDescribe = { [weak self] text in
+            guard let self else { return nil }
+            return self.resolver.describe(self.resolver.resolve(text))
+        }
+        controller.suggestionsFor = { [weak self] in self?.suggestions.suggestions(for: $0) ?? [] }
+        controller.onMoved = { [weak self] origin in
+            guard self?.config.position == .free else { return }
+            self?.update { $0.freeOrigin = [Double(origin.x), Double(origin.y)] }
+        }
+        controller.onOpenSettings = { [weak self] in self?.openSettings() }
         controller.onEditAliases = { [weak self] in self?.editAliases() }
-        controller.onOpenSettings = { [weak self] in self?.openConfig() }
         controller.onToggleLoginItem = { [weak self] in self?.toggleLoginItem() }
-        applyMenuBarIcon()
+
+        settings.config = { [weak self] in self?.config ?? Config() }
+        settings.update = { [weak self] change in self?.update(change) }
+        settings.onEditAliases = { [weak self] in self?.editAliases() }
+        settings.onOpenConfigFile = { [weak self] in self?.openConfig() }
+
+        showDesktop.onNeedsAccessibility = { SystemControl.requestAccessibility() }
 
         Resolver.loginShellPath { [weak self] dirs in self?.resolver.pathDirs = dirs }
 
-        hotKey = HotKey(keyCode: kVK_ANSI_R, modifiers: optionKey) { [weak self] in self?.toggle() }
-        if hotKey == nil {
+        runKey = HotKey(keyCode: kVK_ANSI_R, modifiers: optionKey) { [weak self] in self?.toggle() }
+        if runKey == nil {
             let alert = NSAlert()
             alert.messageText = "OptR could not register Option+R"
             alert.informativeText = "Another application is already using this shortcut."
@@ -32,13 +51,115 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.runModal()
         }
         enableLaunchAtLoginOnFirstRun()
-        if config.showDesktopHotKey {
-            showDesktopKey = HotKey(keyCode: kVK_ANSI_D, modifiers: optionKey) { [weak self] in
-                self?.controller.hide()
-                self?.showDesktop.toggle()
+        apply()
+        if CommandLine.arguments.contains("--show") { toggle() }
+        if CommandLine.arguments.contains("--settings") { openSettings() }
+        #if DEBUG
+        if let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
+            snapshot(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+        }
+        #endif
+    }
+
+    #if DEBUG
+    /// Renders the Settings window and the Run box (typing "~/Doc", then "ex")
+    /// to PNG files, without needing screen-recording permission.
+    private func snapshot(to folder: URL) {
+        func save(_ view: NSView, _ name: String) {
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent(name))
+        }
+        settings.show()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [self] in
+            if let scroll = NSApp.windows.first(where: { $0.title == "OptR Settings" })?.contentView as? NSScrollView,
+               let document = scroll.documentView {
+                save(document, "settings.png")
+            }
+            NSApp.windows.first(where: { $0.title == "OptR Settings" })?.close()
+            for (index, text) in ["~/Doc", "ex", ":d"].enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * 0.6) { [self] in
+                    controller.show(config: config)
+                    controller.debugType(text)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
+                        for (n, window) in controller.debugWindows.enumerated() {
+                            if let view = window.contentView { save(view, "run-\(index)-\(n).png") }
+                        }
+                        controller.hide()
+                        if index == 2 { NSApp.terminate(nil) }
+                    }
+                }
             }
         }
-        if CommandLine.arguments.contains("--show") { toggle() }
+    }
+    #endif
+
+    // MARK: - Settings
+
+    /// Changes the settings: re-reads the file (so hand edits are kept),
+    /// applies the change, saves and puts it into effect.
+    private func update(_ change: (inout Config) -> Void) {
+        let fileExists = FileManager.default.fileExists(atPath: Config.fileURL.path)
+        guard var fresh = Config.loadIfValid() ?? (fileExists ? nil : Config()) else {
+            let alert = NSAlert()
+            alert.messageText = "The settings file has an error"
+            alert.informativeText = "Fix config.json (opened for you) so your settings aren't overwritten."
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+            openConfig()
+            return
+        }
+        change(&fresh)
+        try? fresh.save()
+        config = fresh
+        apply()
+        settings.refresh()
+    }
+
+    /// Puts the current settings into effect: shortcuts, menu bar icon, Dock clicks.
+    private func apply() {
+        resolver.config = config
+        applyMenuBarIcon()
+
+        func setKey(_ name: String, _ enabled: Bool, _ code: Int, _ modifiers: Int, _ action: @escaping () -> Void) {
+            if enabled, hotKeys[name] == nil {
+                hotKeys[name] = HotKey(keyCode: code, modifiers: modifiers, action: action)
+            } else if !enabled {
+                hotKeys[name] = nil
+            }
+        }
+        setKey("desktop", config.showDesktopHotKey, kVK_ANSI_D, optionKey) { [weak self] in self?.toggleDesktop() }
+        setKey("finder", config.finderHotKey, kVK_ANSI_E, optionKey) {
+            NSWorkspace.shared.open(FileManager.default.homeDirectoryForCurrentUser)
+        }
+        setKey("activity", config.activityMonitorHotKey, kVK_Escape, controlKey | shiftKey) { [weak self] in
+            if let url = self?.resolver.findApp("Activity Monitor") {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            }
+        }
+        setKey("lock", config.lockHotKey, kVK_ANSI_L, optionKey) { SystemControl.lockScreen() }
+
+        applyDockClick()
+    }
+
+    /// Dock clicks need Accessibility; until it's allowed, check now and then.
+    private func applyDockClick() {
+        if config.dockClickToMinimize {
+            if !dockClick.start(), permissionTimer == nil {
+                permissionTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                    guard let self else { return }
+                    if !self.config.dockClickToMinimize || self.dockClick.start() {
+                        self.permissionTimer?.invalidate()
+                        self.permissionTimer = nil
+                        self.settings.refresh()
+                    }
+                }
+            }
+        } else {
+            dockClick.stop()
+            permissionTimer?.invalidate()
+            permissionTimer = nil
+        }
     }
 
     // MARK: - Dialog
@@ -49,30 +170,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         config = Config.load()
-        resolver.config = config
-        applyMenuBarIcon()
+        apply()
         controller.show(config: config)
     }
 
-    /// Runs a command. Returns nil on success or an error message.
-    private func execute(_ command: String) -> String? {
-        switch resolver.resolve(command) {
+    @objc private func toggleDesktop() {
+        controller.hide()
+        showDesktop.toggle(config: config)
+    }
+
+    // MARK: - Running commands
+
+    private func execute(_ command: String, mode: RunMode, confirmed: Bool, record: Bool = true) -> Outcome {
+        let resolution = resolver.resolve(command)
+
+        switch mode {
+        case .reveal:
+            return reveal(resolution, command)
+        case .admin:
+            guard case .terminal(let shellCommand) = resolution else {
+                return .error("Run as admin works for commands that run in Terminal.")
+            }
+            if let error = runInTerminal("sudo " + shellCommand) { return .error(error) }
+            if record { history.add(command, limit: config.historyLimit) }
+            return .done
+        case .normal:
+            break
+        }
+
+        switch resolution {
         case .app(let url):
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         case .open(let url):
-            guard NSWorkspace.shared.open(url) else { return "Cannot open “\(command)”." }
+            guard NSWorkspace.shared.open(url) else { return .error("Cannot open “\(command)”.") }
         case .terminal(let shellCommand):
-            if let error = runInTerminal(shellCommand) { return error }
-        case .builtin(":quit"):
-            NSApp.terminate(nil)
-        case .builtin:
-            openConfig()
-            return nil   // not worth remembering
+            if let error = runInTerminal(shellCommand) { return .error(error) }
+        case .colon(let text):
+            return runColon(text)
+        case .paint:
+            if let error = openPaint() { return .error(error) }
+        case .systemSettings(let page):
+            if let page { NSWorkspace.shared.open(page) } else { openApp("System Settings") }
+        case .optrSettings:
+            openSettings()
+        case .power(let action):
+            guard confirmed else { return .confirm(action.question) }
+            SystemControl.perform(action)
+        case .group(let parts):
+            var failed: [String] = []
+            for part in parts {
+                if case .error = execute(part, mode: .normal, confirmed: false, record: false) { failed.append(part) }
+            }
+            if failed.count == parts.count { return .error("Cannot find \(Resolver.listed(failed)).") }
+            if !failed.isEmpty {
+                if record { history.add(command, limit: config.historyLimit) }
+                return .info("Opened, except \(Resolver.listed(failed))")
+            }
         case .notFound:
-            return "Cannot find “\(command)”. Check the name and try again."
+            return .error("Cannot find “\(command)”. Check the name and try again.")
         }
+        if record { history.add(command, limit: config.historyLimit) }
+        return .done
+    }
+
+    /// ⌘Enter: show the app, file or program in Finder instead of opening it.
+    private func reveal(_ resolution: Resolution, _ command: String) -> Outcome {
+        var target: URL?
+        switch resolution {
+        case .app(let url): target = url
+        case .open(let url) where url.isFileURL: target = url
+        case .terminal(let shellCommand):
+            if let path = resolver.findExecutable(Resolver.split(shellCommand).head) {
+                target = URL(fileURLWithPath: path)
+            }
+        default: break
+        }
+        guard let target else { return .error("Nothing to show in Finder for “\(command)”.") }
+        NSWorkspace.shared.activateFileViewerSelecting([target])
         history.add(command, limit: config.historyLimit)
+        return .done
+    }
+
+    /// mspaint: a copied image opens in Preview; otherwise the chosen app.
+    private func openPaint() -> String? {
+        let pasteboard = NSPasteboard.general
+        let types = pasteboard.types ?? []
+        if (types.contains(.png) || types.contains(.tiff)) && !types.contains(.fileURL),
+           let image = NSImage(pasteboard: pasteboard),
+           let tiff = image.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: ".")
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("Pasted image \(stamp).png")
+            if (try? png.write(to: file)) != nil, let preview = resolver.findApp("Preview") {
+                NSWorkspace.shared.open([file], withApplicationAt: preview, configuration: NSWorkspace.OpenConfiguration())
+                return nil
+            }
+        }
+        guard let app = resolver.findApp(config.paintApp) ?? resolver.findApp("Preview") else {
+            return "Cannot find \(config.paintApp)."
+        }
+        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
         return nil
+    }
+
+    private func openApp(_ name: String) {
+        if let url = resolver.findApp(name) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
     }
 
     /// Runs a shell command in a new terminal window, via a self-deleting
@@ -105,6 +309,92 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return nil
     }
 
+    // MARK: - : commands
+
+    private func runColon(_ text: String) -> Outcome {
+        let words = text.lowercased().split(separator: " ").map(String.init)
+        let name = words.first ?? ""
+        let argument = words.count > 1 ? words[1] : ""
+        let value = words.count > 2 ? words[2] : argument
+        func onOff(_ word: String) -> Bool? { word == "on" ? true : word == "off" ? false : nil }
+        let usage = Outcome.error("Unknown command. Type :help for the list.")
+
+        switch name {
+        case ":desktop":
+            toggleDesktop()
+            return .done
+        case ":settings":
+            openSettings()
+            return .done
+        case ":aliases":
+            editAliases()
+            return .done
+        case ":config":
+            openConfig()
+            return .done
+        case ":help":
+            showHelp()
+            return .done
+        case ":quit":
+            NSApp.terminate(nil)
+            return .done
+        case ":shots":
+            guard ["clipboard", "file", "desktop"].contains(argument) else { return usage }
+            SystemControl.screenshotsToClipboard = argument == "clipboard"
+            return .info(argument == "clipboard" ? "⌘⇧3 and ⌘⇧4 now copy to the clipboard"
+                                                 : "⌘⇧3 and ⌘⇧4 now save to the Desktop")
+        case ":dock":
+            guard let on = onOff(value) else { return usage }
+            switch argument {
+            case "merge":
+                SystemControl.dockMinimizeToApp = on
+                return .info(on ? "Windows now minimize into their app's icon" : "Minimized windows go beside the Trash")
+            case "recents":
+                SystemControl.dockShowRecents = on
+                return .info(on ? "Recent apps shown in the Dock" : "Recent apps hidden from the Dock")
+            case "click":
+                update { $0.dockClickToMinimize = on }
+                if on && !SystemControl.hasAccessibility {
+                    SystemControl.requestAccessibility()
+                    return .error("Allow OptR under Accessibility first. Opening System Settings…")
+                }
+                return .info(on ? "Click the active app's Dock icon to minimize it" : "Dock clicks work as normal")
+            default:
+                return usage
+            }
+        case ":d":
+            if argument.isEmpty { toggleDesktop(); return .done }
+            guard let mode = DesktopMode(rawValue: argument) else { return usage }
+            update { $0.desktopMode = mode }
+            if mode == .minimize && !SystemControl.hasAccessibility {
+                SystemControl.requestAccessibility()
+                return .error("Allow OptR under Accessibility first. Until then Option+D hides apps.")
+            }
+            return .info(mode == .minimize ? "Option+D now minimizes windows" : "Option+D now hides apps")
+        case ":pos":
+            let positions: [String: DialogPosition] = ["left": .bottomLeft, "center": .center, "centre": .center, "free": .free]
+            guard let position = positions[argument] else { return usage }
+            update { $0.position = position }
+            return .info(["left": "Run now opens bottom left", "center": "Run now opens centred",
+                          "centre": "Run now opens centred", "free": "Run now opens where you leave it"][argument]!)
+        case ":login":
+            guard let on = onOff(argument) else { return usage }
+            SystemControl.launchAtLogin = on
+            return .info(on ? "OptR starts at login" : "OptR won't start at login")
+        default:
+            return usage
+        }
+    }
+
+    private func showHelp() {
+        let alert = NSAlert()
+        alert.messageText = "OptR commands"
+        alert.informativeText = colonCommands.map { "\($0.text)  —  \($0.note)" }.joined(separator: "\n")
+            + "\n\n⌘Enter shows a file or app in Finder.\nCtrl+Shift+Enter runs a command as admin."
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     // MARK: - Menu bar
 
     private func applyMenuBarIcon() {
@@ -117,13 +407,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let run = NSMenuItem(title: "Run…", action: #selector(toggle), keyEquivalent: "r")
             run.keyEquivalentModifierMask = [.option]
             menu.addItem(run)
-            menu.addItem(.separator())
             let desktop = NSMenuItem(title: "Show Desktop", action: #selector(toggleDesktop), keyEquivalent: "d")
             desktop.keyEquivalentModifierMask = [.option]
             menu.addItem(desktop)
             menu.addItem(.separator())
+            menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ""))
             menu.addItem(NSMenuItem(title: "Edit Aliases…", action: #selector(editAliases), keyEquivalent: ""))
-            menu.addItem(NSMenuItem(title: "Edit Settings…", action: #selector(openConfig), keyEquivalent: ""))
             menu.addItem(loginItem)
             menu.addItem(.separator())
             menu.addItem(NSMenuItem(title: "Quit OptR", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
@@ -136,15 +425,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        loginItem.state = SystemControl.launchAtLogin ? .on : .off
+    }
+
+    @objc private func openSettings() {
+        settings.show()
     }
 
     @objc private func editAliases() {
         aliasEditor.show()
-    }
-
-    @objc private func toggleDesktop() {
-        showDesktop.toggle()
     }
 
     @objc private func openConfig() {
@@ -152,35 +441,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSWorkspace.shared.open(Config.fileURL)
     }
 
-    /// The first time OptR runs from /Applications, start it at login.
-    /// Turn it off from the menu, or in System Settings > General > Login Items.
+    /// The first time OptR runs from an Applications folder, start it at login.
+    /// Turn it off in Settings, or in System Settings > General > Login Items.
     private func enableLaunchAtLoginOnFirstRun() {
         let key = "didEnableLaunchAtLogin"
+        let path = Bundle.main.bundlePath
+        let userApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path + "/"
         guard !UserDefaults.standard.bool(forKey: key),
-              Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
+              path.hasPrefix("/Applications/") || path.hasPrefix(userApps) else { return }
         UserDefaults.standard.set(true, forKey: key)
         try? SMAppService.mainApp.register()
     }
 
     @objc private func toggleLoginItem() {
-        do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
-            }
-        } catch {
-            let alert = NSAlert(error: error)
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
-        }
+        SystemControl.launchAtLogin.toggle()
+        settings.refresh()
     }
 }
 
 // `OptR --resolve <command>` prints how a command would be executed, then exits.
-if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--resolve" {
-    let command = CommandLine.arguments[2...].joined(separator: " ")
-    print(Resolver(config: Config.load()).resolve(command))
+// `OptR --suggest <text>` prints the autofill list for that text.
+if CommandLine.arguments.count >= 3, ["--resolve", "--suggest"].contains(CommandLine.arguments[1]) {
+    let text = CommandLine.arguments[2...].joined(separator: " ")
+    let resolver = Resolver(config: Config.load())
+    if CommandLine.arguments[1] == "--resolve" {
+        let resolution = resolver.resolve(text)
+        print(resolution, "|", resolver.describe(resolution) ?? "-")
+    } else {
+        for item in SuggestionProvider(resolver: resolver, history: History()).suggestions(for: text) {
+            print(item.text, "—", item.note)
+        }
+    }
     exit(0)
 }
 

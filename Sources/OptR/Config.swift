@@ -1,13 +1,43 @@
 import Foundation
 
+enum DialogPosition: String, CaseIterable { case bottomLeft, center, free }
+enum OpenWith: String, CaseIterable { case empty, last }
+enum Suggestions: String, CaseIterable { case off, paths, all }
+enum DesktopMode: String, CaseIterable { case minimize, hide }
+enum ControlOpens: String, CaseIterable { case systemSettings, optrSettings }
+
 /// User settings, stored as JSON in ~/Library/Application Support/OptR/config.json.
 /// The file is re-read every time the dialog opens, so edits apply immediately.
 struct Config: Codable {
+    // Run box
     var width: Double = 450
     var height: Double = 124
-    var clearOnOpen: Bool = true
-    var showMenuBarIcon: Bool = true
+    var position: DialogPosition = .bottomLeft
+    var freeOrigin: [Double]? = nil
+    var openWith: OpenWith = .empty
+    var suggestions: Suggestions = .all
+    var showDestination: Bool = false
+
+    // Show desktop (Option+D)
     var showDesktopHotKey: Bool = true
+    var desktopMode: DesktopMode = .minimize
+    var exitFullScreen: Bool = true
+    var restoreFullScreen: Bool = false
+
+    // Dock
+    var dockClickToMinimize: Bool = false
+
+    // Shortcuts
+    var finderHotKey: Bool = true
+    var activityMonitorHotKey: Bool = true
+    var lockHotKey: Bool = true
+
+    // Windows names
+    var paintApp: String = "Freeform"
+    var controlOpens: ControlOpens = .systemSettings
+
+    // General
+    var showMenuBarIcon: Bool = true
     var terminalApp: String = "Terminal"
     var historyLimit: Int = 200
     var aliases: [String: String] = Config.defaultAliases
@@ -20,7 +50,6 @@ struct Config: Codable {
         "control": "System Settings",
         "settings": "System Settings",
         "taskmgr": "Activity Monitor",
-        "mspaint": "Preview",
         "snippingtool": "Screenshot",
         "msinfo32": "System Information",
         "winver": "About This Mac",
@@ -60,17 +89,66 @@ struct Config: Codable {
 
     init() {}
 
+    private enum Key: String, CodingKey {
+        case width, height, position, freeOrigin, openWith, suggestions, showDestination
+        case showDesktopHotKey, desktopMode, exitFullScreen, restoreFullScreen
+        case dockClickToMinimize, finderHotKey, activityMonitorHotKey, lockHotKey
+        case paintApp, controlOpens, showMenuBarIcon, terminalApp, historyLimit, aliases
+        case clearOnOpen   // version 1.0, replaced by openWith
+    }
+
+    /// Lenient: a missing or unreadable value keeps its default instead of
+    /// discarding the whole file.
     init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let d = Config()
-        width = try c.decodeIfPresent(Double.self, forKey: .width) ?? d.width
-        height = try c.decodeIfPresent(Double.self, forKey: .height) ?? d.height
-        clearOnOpen = try c.decodeIfPresent(Bool.self, forKey: .clearOnOpen) ?? d.clearOnOpen
-        showMenuBarIcon = try c.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? d.showMenuBarIcon
-        showDesktopHotKey = try c.decodeIfPresent(Bool.self, forKey: .showDesktopHotKey) ?? d.showDesktopHotKey
-        terminalApp = try c.decodeIfPresent(String.self, forKey: .terminalApp) ?? d.terminalApp
-        historyLimit = try c.decodeIfPresent(Int.self, forKey: .historyLimit) ?? d.historyLimit
-        aliases = try c.decodeIfPresent([String: String].self, forKey: .aliases) ?? d.aliases
+        let c = try decoder.container(keyedBy: Key.self)
+        func get<T: Decodable>(_ key: Key, _ value: inout T) {
+            if let v = try? c.decodeIfPresent(T.self, forKey: key) { value = v }
+        }
+        func getEnum<T: RawRepresentable>(_ key: Key, _ value: inout T) where T.RawValue == String {
+            if let raw = try? c.decodeIfPresent(String.self, forKey: key), let v = T(rawValue: raw) { value = v }
+        }
+        get(.width, &width); get(.height, &height)
+        getEnum(.position, &position)
+        if let origin = try? c.decodeIfPresent([Double].self, forKey: .freeOrigin) { freeOrigin = origin }
+        getEnum(.openWith, &openWith)
+        if !c.contains(.openWith), let clear = try? c.decodeIfPresent(Bool.self, forKey: .clearOnOpen), !clear {
+            openWith = .last
+        }
+        getEnum(.suggestions, &suggestions)
+        get(.showDestination, &showDestination)
+        get(.showDesktopHotKey, &showDesktopHotKey)
+        getEnum(.desktopMode, &desktopMode)
+        get(.exitFullScreen, &exitFullScreen); get(.restoreFullScreen, &restoreFullScreen)
+        get(.dockClickToMinimize, &dockClickToMinimize)
+        get(.finderHotKey, &finderHotKey); get(.activityMonitorHotKey, &activityMonitorHotKey); get(.lockHotKey, &lockHotKey)
+        get(.paintApp, &paintApp)
+        getEnum(.controlOpens, &controlOpens)
+        get(.showMenuBarIcon, &showMenuBarIcon); get(.terminalApp, &terminalApp)
+        get(.historyLimit, &historyLimit); get(.aliases, &aliases)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        try c.encode(width, forKey: .width); try c.encode(height, forKey: .height)
+        try c.encode(position.rawValue, forKey: .position)
+        try c.encodeIfPresent(freeOrigin, forKey: .freeOrigin)
+        try c.encode(openWith.rawValue, forKey: .openWith)
+        try c.encode(suggestions.rawValue, forKey: .suggestions)
+        try c.encode(showDestination, forKey: .showDestination)
+        try c.encode(showDesktopHotKey, forKey: .showDesktopHotKey)
+        try c.encode(desktopMode.rawValue, forKey: .desktopMode)
+        try c.encode(exitFullScreen, forKey: .exitFullScreen)
+        try c.encode(restoreFullScreen, forKey: .restoreFullScreen)
+        try c.encode(dockClickToMinimize, forKey: .dockClickToMinimize)
+        try c.encode(finderHotKey, forKey: .finderHotKey)
+        try c.encode(activityMonitorHotKey, forKey: .activityMonitorHotKey)
+        try c.encode(lockHotKey, forKey: .lockHotKey)
+        try c.encode(paintApp, forKey: .paintApp)
+        try c.encode(controlOpens.rawValue, forKey: .controlOpens)
+        try c.encode(showMenuBarIcon, forKey: .showMenuBarIcon)
+        try c.encode(terminalApp, forKey: .terminalApp)
+        try c.encode(historyLimit, forKey: .historyLimit)
+        try c.encode(aliases, forKey: .aliases)
     }
 
     static let directory: URL = {

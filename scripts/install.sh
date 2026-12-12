@@ -1,0 +1,54 @@
+#!/bin/sh
+# Installs or updates OptR from the latest GitHub release, without an admin
+# password: it goes in ~/Applications.
+#
+#   curl -fsSL https://github.com/amitpatel393/Mac-OptR/releases/latest/download/install.sh | sh
+#
+# To remove OptR and its settings:
+#
+#   curl -fsSL https://github.com/amitpatel393/Mac-OptR/releases/latest/download/install.sh | sh -s -- --uninstall
+set -e
+
+REPO="amitpatel393/Mac-OptR"
+DEST="$HOME/Applications"
+APP="$DEST/OptR.app"
+
+if [ "${1:-}" = "--uninstall" ]; then
+    pkill -x OptR 2>/dev/null || true
+    rm -rf "$APP" "/Applications/OptR.app" 2>/dev/null || true
+    rm -rf "$HOME/Library/Application Support/OptR"
+    defaults delete io.github.amitpatel393.OptR 2>/dev/null || true
+    echo "OptR removed."
+    exit 0
+fi
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+echo "Downloading OptR…"
+if ! curl -fsSL "https://github.com/$REPO/releases/latest/download/OptR.zip" -o "$TMP/OptR.zip"; then
+    echo "Download failed. Check your internet connection, or whether your network blocks GitHub." >&2
+    exit 1
+fi
+ditto -x -k "$TMP/OptR.zip" "$TMP"
+
+echo "Installing to ~/Applications/OptR.app (no admin password needed)"
+mkdir -p "$DEST"
+pkill -x OptR 2>/dev/null || true
+rm -rf "$APP"
+ditto "$TMP/OptR.app" "$APP"
+
+echo "Starting OptR (it turns on Launch at Login the first time)"
+if ! open "$APP"; then
+    echo "macOS would not start OptR. Your Mac may only allow apps approved by your IT team." >&2
+    exit 1
+fi
+
+sleep 2
+if pgrep -x OptR >/dev/null; then
+    echo "Done. Press Option+R."
+else
+    echo "OptR didn't stay open. Your Mac may block apps that aren't signed by a registered" >&2
+    echo "Apple developer; ask your IT team to allow OptR." >&2
+    exit 1
+fi

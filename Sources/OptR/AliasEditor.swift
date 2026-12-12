@@ -58,7 +58,7 @@ final class AliasEditorController: NSObject, NSWindowDelegate, NSTableViewDataSo
         window.contentView = content
 
         let info = NSTextField(wrappingLabelWithString:
-            "Type an alias in Run to open what it points to: an app name, a folder, a web address or a command.")
+            "Type an alias in Run to open what it points to: an app name, a folder, a web address or a command. To open several at once, separate them with “;”, e.g. Microsoft Outlook; Microsoft Teams.")
         info.font = .systemFont(ofSize: 11)
         info.textColor = .secondaryLabelColor
 

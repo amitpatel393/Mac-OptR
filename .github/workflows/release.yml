@@ -24,4 +24,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "OptR ${GITHUB_REF_NAME#v}" \
-            --notes "Download the .dmg, open it and drag OptR to Applications. First launch: System Settings → Privacy & Security → Open Anyway."
+            --notes "Install with one line in Terminal (no admin password): curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | sh  — or download the .dmg, drag OptR to Applications, and on first launch go to System Settings → Privacy & Security → Open Anyway."

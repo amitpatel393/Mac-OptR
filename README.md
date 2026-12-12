@@ -4,7 +4,7 @@
 
 **Win+R for the Mac.** Press **Option+R**, type a command, press **Enter**.
 
-OptR is a tiny Run dialog, not a search launcher: no result lists, no suggestions, no icons. If you know Windows' Win+R, you already know how to use it.
+OptR is a tiny Run dialog, not a search launcher. If you know Windows' Win+R, you already know how to use it. It also brings a few other Windows habits to the Mac: Option+D to show the desktop, Option+E for Finder, Ctrl+Shift+Esc for Activity Monitor and Option+L to lock.
 
 ```
 ┌─────────────────────────────────────┐
@@ -16,6 +16,42 @@ OptR is a tiny Run dialog, not a search launcher: no result lists, no suggestion
 └─────────────────────────────────────┘
 ```
 
+## Install
+
+### One line, no admin password
+
+Paste into Terminal:
+
+```sh
+curl -fsSL https://github.com/amitpatel393/Mac-OptR/releases/latest/download/install.sh | sh
+```
+
+It installs OptR in your own Applications folder, starts it and turns on Launch at Login. Run the same line to update. To remove OptR and its settings:
+
+```sh
+curl -fsSL https://github.com/amitpatel393/Mac-OptR/releases/latest/download/install.sh | sh -s -- --uninstall
+```
+
+Some company Macs only allow apps signed by a registered Apple developer. If the installer says OptR was blocked, ask your IT team to allow it.
+
+### Download
+
+1. Download `OptR-x.y.z.dmg` from [Releases](../../releases).
+2. Open it and drag **OptR** to **Applications**.
+3. Open OptR. macOS blocks the first launch because OptR isn't signed with an Apple Developer ID: go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
+### Build from source
+
+Requires macOS 13 or later and Xcode or the Xcode command line tools.
+
+```sh
+git clone https://github.com/amitpatel393/Mac-OptR.git
+cd Mac-OptR
+./install.sh     # builds, installs and starts OptR
+```
+
+OptR runs in the background with a small menu bar icon and no Dock icon.
+
 ## What you can type
 
 | Input | What happens |
@@ -23,72 +59,102 @@ OptR is a tiny Run dialog, not a search launcher: no result lists, no suggestion
 | `calc`, `notepad`, `cmd`, `excel`, `winword`, `taskmgr` | Windows-style aliases for the Mac equivalent |
 | `Safari`, `Activity Monitor` | Opens the app with that exact name |
 | `~/Documents`, `Downloads`, `/etc/hosts` | Opens the file or folder |
+| `\\fileserver\team` | Connects to the network share and opens it in Finder |
 | `github.com`, `https://…`, `localhost:3000` | Opens in your browser |
 | `git status`, `top`, `python3` | Runs in a new Terminal window |
 | `> anything` | Forces the command to run in Terminal |
-| `ncpa.cpl`, `appwiz.cpl`, `shell:startup`, `%appdata%` | The matching System Settings page or folder |
+| `control`, `control printers`, `ncpa.cpl` | System Settings, or one of its pages |
+| `mspaint` | Freeform; a copied image opens in Preview instead |
+| `shutdown /s`, `shutdown /r`, `logoff`, `lock`, `sleep` | Asks you to press Enter again, then does it |
+| `:settings`, `:help` | OptR's own commands (see below) |
 
-## Keys
+## Keys in the Run box
 
 | Key | Action |
 |---|---|
-| **Option+R** | Open or close the Run dialog |
 | **Enter** | Run the command |
-| **Escape** | Close |
-| **Up / Down** | Previous / next command from history |
-| **Option+D** | Show desktop: hide all apps; press again to bring them back |
+| **⌘Enter** | Show the file, folder or app in Finder instead of opening it |
+| **Ctrl+Shift+Enter** | Run the command as administrator (Terminal asks for your password) |
+| **Tab** | Take the highlighted suggestion; on a folder, list what's inside |
+| **Up / Down** | Move in the suggestion list, or step through history when there's no list |
+| **Escape** | Close the list; again to close Run |
 
-## Aliases and settings
+Drag a file onto the box to type its path.
 
-Click **⋯** in the dialog, or the menu bar icon, and choose **Edit Aliases…** to add, change or remove aliases.
+## Shortcuts anywhere
 
-Other settings live in `~/Library/Application Support/OptR/config.json` (**⋯ → Open Settings File**) and apply the next time the dialog opens:
-
-| Setting | Default | Meaning |
+| Key | Action | Like |
 |---|---|---|
-| `width`, `height` | `450`, `124` | Dialog size in points |
-| `clearOnOpen` | `true` | Start with an empty field each time |
-| `showMenuBarIcon` | `true` | Show the icon in the menu bar |
-| `showDesktopHotKey` | `true` | Enable Option+D (restart OptR after changing) |
-| `terminalApp` | `"Terminal"` | App used for command-line programs, e.g. `"iTerm"` |
-| `historyLimit` | `200` | Commands kept for Up/Down |
-| `aliases` | Windows names | Word → what it opens |
+| **Option+R** | Open or close Run | Win+R |
+| **Option+D** | Show the desktop; again to bring everything back | Win+D |
+| **Option+E** | Finder at your home folder | Win+E |
+| **Ctrl+Shift+Esc** | Activity Monitor | Task Manager |
+| **Option+L** | Lock the screen | Win+L |
+| **⌘⇧4** | With screenshots set to Clipboard: drag over part of the screen, then paste | Win+Shift+S |
 
-## Install
+Each can be turned off in Settings. While OptR runs, Option+R, D, E and L no longer type `®`, `∂`, `´` and `¬`.
 
-### Download
+## Settings
 
-1. Download `OptR-x.y.z.dmg` from [Releases](../../releases).
-2. Open it and drag **OptR** to **Applications**.
-3. Open OptR from Applications. Because OptR isn't signed with an Apple Developer ID, macOS blocks the first launch: go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to OptR.
+Open **⋯ → Settings…** in the Run box, choose **Settings…** from the menu bar icon, or type `:settings`. Changes apply at once.
 
-OptR runs in the background with a small menu bar icon and no Dock icon. The first time it runs from Applications it turns on **Launch at Login**; switch that off in the ⋯ menu or in **System Settings → General → Login Items**.
-
-### Build from source
-
-Requires macOS 13 or later and Xcode (or the Xcode command line tools).
-
-```sh
-git clone https://github.com/amitpatel393/Mac-OptR.git
-cd Mac-OptR
-./install.sh     # builds, copies to /Applications and starts OptR
-```
-
-Other scripts:
-
-| Script | Does |
+| Section | Options |
 |---|---|
-| `./build.sh` | Builds `build/OptR.app` (universal: Apple silicon and Intel) |
-| `./package.sh` | Builds and creates `dist/OptR-<version>.dmg` and `.zip` |
-| `swift scripts/make-icon.swift` | Redraws `Resources/AppIcon.icns` |
+| Run box | Opens bottom left, centred or where you last left it · empty or with the last command · suggestions off, paths only, or commands and paths · show where a command will go |
+| Show desktop | Option+D minimizes windows (like Win+D) or hides apps · take full-screen windows out of full screen first · put them back in full screen afterwards |
+| Dock | Minimize windows into their app's icon · show recent apps · click the active app's icon to minimize it |
+| Shortcuts | Option+E, Ctrl+Shift+Esc, Option+L |
+| Screenshots | ⌘⇧3 and ⌘⇧4 save to the clipboard or the Desktop |
+| Windows names | What `mspaint` opens · whether `control` opens System Settings or OptR Settings · edit aliases |
+| General | Launch at login · menu bar icon · Accessibility permission |
 
-## Uninstall
+The two Dock switches and the screenshot choice are macOS's own settings; OptR just flips them for you.
 
-Quit OptR from the ⋯ menu, then delete `/Applications/OptR.app` and `~/Library/Application Support/OptR`.
+### Commands
+
+Type these in the Run box. With suggestions on, typing `:` lists them.
+
+| Command | Does |
+|---|---|
+| `:desktop` | Show the desktop |
+| `:settings`, `:aliases`, `:help` | Open Settings, the alias editor, or this list |
+| `:shots clipboard` / `:shots file` | Where ⌘⇧3 and ⌘⇧4 screenshots go |
+| `:dock merge on` / `off` | Minimize windows into their app's icon |
+| `:dock recents on` / `off` | Show or hide recent apps in the Dock |
+| `:dock click on` / `off` | Click the active app's Dock icon to minimize it |
+| `:d minimize` / `:d hide` | How Option+D clears the screen |
+| `:pos left` / `center` / `free` | Where Run opens |
+| `:login on` / `off` | Start OptR at login |
+| `:config`, `:quit` | Open the settings file, quit OptR |
+
+### Aliases
+
+**⋯ → Edit Aliases…** adds, changes or removes aliases. An alias can point to an app, a folder, a web address or a command. To open several things at once, separate them with `;`. For example, `work` → `Microsoft Outlook; Microsoft Teams; Visual Studio Code`.
+
+Everything is stored in `~/Library/Application Support/OptR/config.json`.
 
 ## Permissions
 
-None. OptR uses the standard hotkey API, so it needs no Accessibility or Input Monitoring access. Option+R and Option+D no longer type `®` and `∂` while it runs.
+Most of OptR needs no permission. Two options need **Accessibility**, which macOS asks for the first time you use them:
+
+- Option+D set to **Minimize windows**. Until it's allowed, Option+D hides apps instead.
+- **Click the active app's Dock icon to minimize it.**
+
+OptR isn't signed with an Apple Developer ID, so macOS asks for Accessibility again after each update.
+
+## Uninstall
+
+Use the `--uninstall` line above, or quit OptR from the ⋯ menu and delete `OptR.app` and `~/Library/Application Support/OptR`.
+
+## Scripts
+
+| Script | Does |
+|---|---|
+| `./install.sh` | Builds from source, installs and starts OptR |
+| `./build.sh` | Builds `build/OptR.app` (Apple silicon and Intel) |
+| `./package.sh` | Builds the release files in `dist/` |
+| `scripts/install.sh` | The one-line installer, attached to each release |
+| `swift scripts/make-icon.swift` | Redraws the app icon |
 
 ## License
 
