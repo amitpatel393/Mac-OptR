@@ -41,6 +41,16 @@ ditto -x -k "$TMP/OptR.zip" "$TMP"
 echo "Installing to ~/Applications/OptR.app (no admin password needed)"
 mkdir -p "$DEST"
 pkill -x OptR 2>/dev/null || true
+# macOS ties the Accessibility permission to how the app is signed. If this
+# copy is signed differently from the one being replaced, the old entry no
+# longer applies: clear it so OptR can ask again.
+if [ -d "$APP" ]; then
+    old_sig="$(codesign -dr - "$APP" 2>/dev/null | grep designated || true)"
+    new_sig="$(codesign -dr - "$TMP/OptR.app" 2>/dev/null | grep designated || true)"
+    if [ "$old_sig" != "$new_sig" ]; then
+        tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
+    fi
+fi
 rm -rf "$APP"
 ditto "$TMP/OptR.app" "$APP"
 

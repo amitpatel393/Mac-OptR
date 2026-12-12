@@ -39,8 +39,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Ad-hoc signature: enough to run locally. A Developer ID signature and
-# notarization (paid Apple Developer Program) are needed to avoid the
-# Gatekeeper warning on other Macs.
-codesign --force --sign - "$APP"
+# SIGN_IDENTITY names a code-signing certificate. Signing every build with
+# the same one lets macOS keep the Accessibility permission across updates;
+# without it the build is signed ad hoc, which is enough to run locally.
+# Only a Developer ID signature and notarization (paid Apple Developer
+# Program) avoid the Gatekeeper warning on other Macs.
+codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"
 echo "Built $APP ($VERSION)"

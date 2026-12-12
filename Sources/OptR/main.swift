@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !CommandLine.arguments.contains("--snapshot") {
             enableLaunchAtLoginOnFirstRun()
             applyFirstRunDefaults()
+            askForAccessibilityIfNeeded()
         }
         apply()
         if CommandLine.arguments.contains("--show") { toggle() }
@@ -541,7 +542,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
         if !SystemControl.dockMinimizeToApp { SystemControl.dockMinimizeToApp = true }
-        if !SystemControl.hasAccessibility { SystemControl.requestAccessibility() }
+    }
+
+    /// Shows macOS's Accessibility prompt at launch whenever a feature that
+    /// needs it is on and OptR isn't allowed yet: on the first run, and after
+    /// an update that macOS treats as a different app.
+    private func askForAccessibilityIfNeeded() {
+        let needed = config.dockHoverWindows || config.dockClickToMinimize
+            || (config.showDesktopHotKey && config.desktopMode == .minimize)
+        if needed && !SystemControl.hasAccessibility { SystemControl.requestAccessibility() }
     }
 
     @objc private func toggleLoginItem() {
