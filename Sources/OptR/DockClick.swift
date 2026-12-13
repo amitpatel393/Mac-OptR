@@ -2,11 +2,17 @@ import AppKit
 import ApplicationServices
 
 /// Clicking the Dock icon of the app in front minimizes its windows; clicking
-/// again brings them back, like the Windows taskbar. Clicks on other apps'
-/// icons are left alone. Needs the Accessibility permission.
+/// again brings those same windows back, like the Windows taskbar. Clicks on
+/// other apps' icons, and windows minimized some other way, are left to the
+/// Dock. Needs the Accessibility permission.
 final class DockClick {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
+    /// The windows a click minimized, per app, for the next click to bring back.
+    private var minimizedByClick: [pid_t: [AXUIElement]] = [:]
+    /// Per app in `minimizedByClick`: tells when one of its windows comes back
+    /// some other way, so it stops counting as minimized by a click.
+    private var watchers: [pid_t: AXObserver] = [:]
 
     var isRunning: Bool { tap != nil }
 
@@ -24,7 +30,10 @@ final class DockClick {
             let me = Unmanaged<DockClick>.fromOpaque(refcon).takeUnretainedValue()
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 if let tap = me.tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            } else if type == .leftMouseDown {
+            } else if type == .leftMouseDown,
+                      event.getIntegerValueField(.mouseEventClickState) < 2 {
+                // The second click of a double-click is left alone: its first
+                // click has just brought the app forward or opened a window.
                 me.mouseDown(at: event.location)
             }
             return Unmanaged.passUnretained(event)
@@ -42,24 +51,75 @@ final class DockClick {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         tap = nil
         source = nil
+        for pid in Array(minimizedByClick.keys) { forget(pid) }
     }
 
     private func mouseDown(at point: CGPoint) {
         guard nearScreenEdge(point), let app = dockApp(at: point),
               app == NSWorkspace.shared.frontmostApplication else { return }
+        let pid = app.processIdentifier
+        for other in Array(minimizedByClick.keys)
+        where NSRunningApplication(processIdentifier: other)?.isTerminated != false {
+            forget(other)
+        }
 
         let windows = ShowDesktop.windows(of: app)
-        guard !windows.isEmpty else { return }
-        let anyVisible = windows.contains { !ShowDesktop.bool($0, kAXMinimizedAttribute) }
+        let open = windows.filter { !ShowDesktop.bool($0, kAXMinimizedAttribute) }
+        // Ours that are still minimized (closed or reopened ones drop out).
+        let ours = (minimizedByClick[pid] ?? []).filter { ShowDesktop.bool($0, kAXMinimizedAttribute) }
 
-        // Act just after the Dock has handled the click itself.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-            for window in windows {
-                AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString,
-                                             anyVisible ? kCFBooleanTrue : kCFBooleanFalse)
+        if !open.isEmpty {
+            // Act just after the Dock has handled the click itself.
+            remember(ours + open, for: pid)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                for window in open {
+                    AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+                }
             }
-            if !anyVisible { app.activate() }
+        } else if !ours.isEmpty {
+            // Everything is minimized and a click did it: bring those back.
+            // Windows minimized another way are left to the Dock, which
+            // opens the most recent one.
+            forget(pid)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                for window in ours {
+                    AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                }
+                app.activate()
+            }
         }
+    }
+
+    private func remember(_ windows: [AXUIElement], for pid: pid_t) {
+        minimizedByClick[pid] = windows
+        guard watchers[pid] == nil else { return }
+        var created: AXObserver?
+        guard AXObserverCreate(pid, { _, element, _, refcon in
+            guard let refcon else { return }
+            Unmanaged<DockClick>.fromOpaque(refcon).takeUnretainedValue().restored(element)
+        }, &created) == .success, let created else { return }
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        AXObserverAddNotification(created, AXUIElementCreateApplication(pid),
+                                  kAXWindowDeminiaturizedNotification as CFString, refcon)
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(created), .commonModes)
+        watchers[pid] = created
+    }
+
+    private func forget(_ pid: pid_t) {
+        minimizedByClick[pid] = nil
+        if let observer = watchers.removeValue(forKey: pid) {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+    }
+
+    /// A window came back some other way (the Dock, the window list, the
+    /// app itself): it no longer counts as minimized by a click.
+    private func restored(_ window: AXUIElement) {
+        var pid: pid_t = 0
+        AXUIElementGetPid(window, &pid)
+        guard var ours = minimizedByClick[pid] else { return }
+        ours.removeAll { CFEqual($0, window) }
+        if ours.isEmpty { forget(pid) } else { minimizedByClick[pid] = ours }
     }
 
     /// Most clicks are nowhere near the Dock: skip asking it about them.
