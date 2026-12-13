@@ -13,6 +13,12 @@ final class DockClick {
     /// Per app in `minimizedByClick`: tells when one of its windows comes back
     /// some other way, so it stops counting as minimized by a click.
     private var watchers: [pid_t: AXObserver] = [:]
+    /// Recent apps to come to the front, with when OptR heard of it (seconds
+    /// since startup), oldest first. A quick tap lets the Dock bring an app
+    /// forward before OptR has looked, so "was it in front?" is answered for
+    /// the moment of the click, not the moment OptR checks.
+    private var activations: [(pid: pid_t, at: TimeInterval)] = []
+    private var activationWatcher: NSObjectProtocol?
 
     var isRunning: Bool { tap != nil }
 
@@ -34,12 +40,24 @@ final class DockClick {
                       event.getIntegerValueField(.mouseEventClickState) < 2 {
                 // The second click of a double-click is left alone: its first
                 // click has just brought the app forward or opened a window.
-                me.mouseDown(at: event.location)
+                let clickedAt = NSEvent(cgEvent: event)?.timestamp ?? ProcessInfo.processInfo.systemUptime
+                me.mouseDown(at: event.location, clickedAt: clickedAt)
             }
             return Unmanaged.passUnretained(event)
         }, userInfo: refcon) else { return false }
 
         self.tap = tap
+        if let front = NSWorkspace.shared.frontmostApplication {
+            activations = [(front.processIdentifier, 0)]
+        }
+        activationWatcher = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let self, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            else { return }
+            self.activations.append((app.processIdentifier, ProcessInfo.processInfo.systemUptime))
+            if self.activations.count > 8 { self.activations.removeFirst() }
+        }
         source = CFMachPortCreateRunLoopSource(nil, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
@@ -51,12 +69,19 @@ final class DockClick {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         tap = nil
         source = nil
+        if let activationWatcher { NSWorkspace.shared.notificationCenter.removeObserver(activationWatcher) }
+        activationWatcher = nil
+        activations = []
         for pid in Array(minimizedByClick.keys) { forget(pid) }
     }
 
-    private func mouseDown(at point: CGPoint) {
+    private func mouseDown(at point: CGPoint, clickedAt: TimeInterval) {
+        // The app in front when the click happened. An activation OptR heard
+        // of only after the click counts as caused by it, so when unsure the
+        // click is left to the Dock.
+        let frontPID = activations.last(where: { $0.at < clickedAt })?.pid
         guard nearScreenEdge(point), let app = dockApp(at: point),
-              app == NSWorkspace.shared.frontmostApplication else { return }
+              app.processIdentifier == frontPID else { return }
         let pid = app.processIdentifier
         for other in Array(minimizedByClick.keys)
         where NSRunningApplication(processIdentifier: other)?.isTerminated != false {
